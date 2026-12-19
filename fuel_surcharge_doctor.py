@@ -19,7 +19,7 @@ Two contract methods are supported:
 
 All money math uses Decimal and rounds half up to cents.
 
-Input is a JSON list, or an object with a "loads" list. Each load
+Input is a CSV file, a JSON list, or an object with a "loads" list. Each load
 needs "miles". Per-load fields override the contract defaults:
 
     {"load_id": "LD-101", "miles": 850, "linehaul": 2125.00,
@@ -30,6 +30,7 @@ Contract defaults come from flags: --base, --mpg, --method,
 """
 
 import argparse
+import csv
 import json
 import sys
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
@@ -60,7 +61,27 @@ def fmt(value):
 
 
 def load_records(path):
-    """Read the loads JSON file and return a list of dicts."""
+    """Read a CSV or JSON file and return a list of load records."""
+    if str(path).lower().endswith(".csv"):
+        with open(path, encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle, strict=True)
+            rows = []
+            try:
+                fields = reader.fieldnames or []
+                if "miles" not in fields:
+                    raise ValueError("CSV header must include miles")
+                if len(set(fields)) != len(fields):
+                    raise ValueError("duplicate CSV column name")
+                for row in reader:
+                    if None in row:
+                        raise ValueError("extra cells in CSV row %d" % reader.line_num)
+                    # Empty cells should use the same defaults as omitted JSON keys.
+                    rows.append({key: value for key, value in row.items()
+                                 if value is not None and value.strip()})
+            except csv.Error as exc:
+                raise ValueError("invalid CSV near line %d: %s" % (reader.line_num, exc)) from exc
+            return rows
+
     with open(path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     if isinstance(data, dict):
@@ -202,7 +223,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="fuel-surcharge-doctor",
         description="Compute and audit fuel surcharges for a batch of loads.")
-    parser.add_argument("input", help="JSON file with loads")
+    parser.add_argument("input", help="CSV or JSON file with loads")
     parser.add_argument("--base", default="1.20",
                         help="contract base fuel price per gallon (default 1.20)")
     parser.add_argument("--mpg", default="6.0",

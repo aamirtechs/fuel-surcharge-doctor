@@ -9,7 +9,7 @@ underpaid surcharge stops slipping through quietly.
 
 Web fuel surcharge calculators answer one load at a time. Dispatchers
 audit whole weeks of rate confirmations, and that is the gap this tool
-fills: one JSON file of loads, one command, and a report that names
+fills: one CSV or JSON file of loads, one command, and a report that names
 every load that was underpaid, overpaid, or fine.
 
 ## Methods
@@ -41,7 +41,17 @@ python3 fuel_surcharge_doctor.py examples/loads.json
 
 ## Input format
 
-A JSON list, or an object with a `loads` list. Each load needs
+Use a UTF-8 file ending in `.csv` with a header row. Omit optional columns
+or leave cells blank to use the contract defaults. For example, with
+`--diesel 3.60` the second load uses 3.60 and the first uses 3.90.
+
+```csv
+load_id,miles,linehaul,diesel_price,billed_fsc
+LD-101,850,2125.00,3.90,350.00
+LD-102,500,,,200.00
+```
+
+JSON input accepts a list or an object with a `loads` list. Each load needs
 `miles` and `diesel_price` (or pass `--diesel` for the whole batch).
 Per-load fields override the contract defaults. `billed_fsc` turns a
 load into an audited load; `linehaul` adds a total due.

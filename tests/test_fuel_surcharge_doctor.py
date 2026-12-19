@@ -137,6 +137,43 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(summary["total_fsc"], "400.00")
 
 
+class TestCsvInput(unittest.TestCase):
+    def run_csv(self, text, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "loads.CSV")
+            with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+                handle.write(text)
+            return run_cli([path, "--json", *args])
+
+    def test_quoted_id_and_blank_optional_fields_match_json(self):
+        proc = self.run_csv('load_id,miles,linehaul,diesel_price,billed_fsc\r\n'
+                            '"A,1",850,2125,3.90,350\r\nB,100,,,\r\n', "--diesel", "3.00")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_json(tmp, "loads.json", [
+                {"load_id": "A,1", "miles": "850", "linehaul": "2125",
+                 "diesel_price": "3.90", "billed_fsc": "350"},
+                {"load_id": "B", "miles": "100"},
+            ])
+            expected = run_cli([path, "--json", "--diesel", "3.00"])
+        self.assertEqual(expected.returncode, 0, expected.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), json.loads(expected.stdout))
+
+    def test_only_required_columns(self):
+        proc = self.run_csv("miles,diesel_price\n100,3.00\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["summary"]["loads"], 1)
+
+    def test_bad_header_and_extra_cells(self):
+        for text, problem in [("load_id\nA\n", "miles"),
+                              ("miles,miles\n1,2\n", "duplicate"),
+                              ("miles,diesel_price\n100,3,00\n", "row 2")]:
+            with self.subTest(text=text):
+                proc = self.run_csv(text)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn(problem, proc.stderr)
+
+
 class TestCli(unittest.TestCase):
     def test_text_report_and_check_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:

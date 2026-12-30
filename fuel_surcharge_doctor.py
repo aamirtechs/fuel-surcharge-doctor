@@ -184,7 +184,23 @@ def summarize(results):
     return summary
 
 
-def render_text(results, summary):
+def group_loads(records, results, field):
+    """Group computed loads by the input field, in first-seen order."""
+    if not field.strip():
+        raise ValueError("--group-by requires a field name")
+    buckets = {}
+    for record, result in zip(records, results):
+        value = record.get(field)
+        if isinstance(value, (dict, list)):
+            raise ValueError("%s must be a scalar value" % field)
+        if value is not None:
+            value = str(value).strip() or None
+        buckets.setdefault(value, []).append(result)
+    return [{"value": value, "loads": loads, "summary": summarize(loads)}
+            for value, loads in buckets.items()]
+
+
+def render_text(results, summary, group_by=None, groups=None):
     """Render the human readable report."""
     lines = []
     for result in results:
@@ -207,6 +223,16 @@ def render_text(results, summary):
         elif "total_due" in result:
             lines.append("    total due (linehaul + FSC): %s" % fmt(Decimal(result["total_due"])))
     lines.append("")
+    if groups:
+        for group in groups:
+            subtotal = group["summary"]
+            value = group["value"]
+            label = json.dumps(value, ensure_ascii=False) if value is not None else "(missing)"
+            lines.append("%s=%s: %d %s, miles: %s, total FSC: %s"
+                         % (group_by, label, subtotal["loads"],
+                            "load" if subtotal["loads"] == 1 else "loads",
+                            subtotal["total_miles"], fmt(Decimal(subtotal["total_fsc"]))))
+        lines.append("")
     lines.append("Loads: %d, miles: %s, total FSC: %s"
                  % (summary["loads"], summary["total_miles"], fmt(Decimal(summary["total_fsc"]))))
     if "total_due" in summary:
@@ -238,6 +264,8 @@ def build_parser():
                         help="minimum per-mile surcharge (default 0)")
     parser.add_argument("--tolerance", default="0.01",
                         help="audit slack in dollars (default 0.01)")
+    parser.add_argument("--group-by", metavar="FIELD",
+                        help="subtotal by input field, e.g. carrier or driver")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
     parser.add_argument("--check", action="store_true",
                         help="exit 1 if any audited load is underpaid or overpaid")
@@ -273,14 +301,20 @@ def main(argv=None):
                 raise ValueError("load %s is missing 'diesel_price' (pass --diesel)"
                                  % (merged.get("load_id") or merged.get("id") or "?"))
             results.append(compute_load(merged, contract))
+        groups = None
+        if args.group_by is not None:
+            groups = group_loads(records, results, args.group_by)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     summary = summarize(results)
     if args.json:
-        output = json.dumps({"loads": results, "summary": summary}, indent=2) + "\n"
+        report = {"loads": results, "summary": summary}
+        if groups is not None:
+            report = {"group_by": args.group_by, "groups": groups, "summary": summary}
+        output = json.dumps(report, indent=2) + "\n"
     else:
-        output = render_text(results, summary)
+        output = render_text(results, summary, args.group_by, groups)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(output)

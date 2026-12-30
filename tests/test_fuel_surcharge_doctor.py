@@ -145,6 +145,14 @@ class TestCsvInput(unittest.TestCase):
                 handle.write(text)
             return run_cli([path, "--json", *args])
 
+    def test_group_by_driver_keeps_blank_cells_separate_from_names(self):
+        proc = self.run_csv('load_id,miles,driver\nA,5,"West, 1"\nB,10,\nC,8,(missing)\n',
+                            "--diesel", "3.60", "--group-by", "driver")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        groups = json.loads(proc.stdout)["groups"]
+        self.assertEqual([g["value"] for g in groups], ["West, 1", None, "(missing)"])
+        self.assertEqual(groups[1]["summary"]["total_fsc"], "4.00")
+
     def test_quoted_id_and_blank_optional_fields_match_json(self):
         proc = self.run_csv('load_id,miles,linehaul,diesel_price,billed_fsc\r\n'
                             '"A,1",850,2125,3.90,350\r\nB,100,,,\r\n', "--diesel", "3.00")
@@ -175,6 +183,39 @@ class TestCsvInput(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
+    def test_group_by_preserves_summary_and_check(self):
+        rows = [
+            {"load_id": "A", "carrier": "North", "miles": 10, "billed_fsc": 3},
+            {"load_id": "B", "carrier": "West", "miles": 5},
+            {"load_id": "C", "carrier": "North", "miles": 20},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            args = [write_json(tmp, "loads.json", rows), "--diesel", "3.60"]
+            original = json.loads(run_cli(args + ["--json"]).stdout)
+            proc = run_cli(args + ["--group-by", "carrier", "--json", "--check"])
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            grouped = json.loads(proc.stdout)
+            self.assertEqual(set(original), {"loads", "summary"})
+            self.assertEqual(grouped["summary"], original["summary"])
+            self.assertEqual(grouped["group_by"], "carrier")
+            north, west = grouped["groups"]
+            self.assertEqual([north["value"], west["value"]], ["North", "West"])
+            self.assertEqual(north["loads"], original["loads"][::2])
+            self.assertEqual(north["summary"]["total_fsc"], "12.00")
+            self.assertEqual(north["summary"]["underpaid"], 1)
+            self.assertEqual(west["summary"]["total_fsc"], "2.00")
+
+            text = run_cli(args + ["--group-by", "carrier"]).stdout
+            self.assertIn('carrier="North": 2 loads, miles: 30, total FSC: $12.00', text)
+            self.assertIn("Loads: 3, miles: 35, total FSC: $14.00", text)
+
+    def test_group_by_rejects_structured_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_json(tmp, "loads.json", [{"miles": 10, "driver": ["A"]}])
+            proc = run_cli([path, "--diesel", "3.60", "--group-by", "driver"])
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("driver must be", proc.stderr)
+
     def test_text_report_and_check_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_json(tmp, "loads.json", [

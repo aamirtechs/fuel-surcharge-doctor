@@ -101,6 +101,25 @@ A percentage contract looks like this:
 python3 fuel_surcharge_doctor.py loads.json --method percent --percent 25
 ```
 
+To subtotal loads by a column such as `carrier` or `driver`, include
+that field in each input row and name it with `--group-by`:
+
+```bash
+python3 fuel_surcharge_doctor.py loads.csv --group-by carrier
+python3 fuel_surcharge_doctor.py loads.json --group-by driver --json
+```
+
+Text reports keep the detail rows in input order and show each group's
+load count, miles and FSC before the overall totals. JSON reports with
+this flag replace the top-level `loads` list with `group_by` and a
+`groups` list. Each group has a `value`, its `loads` and a `summary`.
+The overall `summary` and `--check` exit status are unchanged.
+
+Groups appear in first-seen order. Labels are trimmed and compared as
+text. Blank, null and missing fields share one group, shown as
+`(missing)` in text and `null` in JSON. Use scalar labels, not arrays
+or objects.
+
 ## Options
 
 | Flag | Meaning |
@@ -112,6 +131,7 @@ python3 fuel_surcharge_doctor.py loads.json --method percent --percent 25
 | `--percent` | Surcharge percent for the percent method |
 | `--floor` | Minimum per-mile surcharge (default 0) |
 | `--tolerance` | Audit slack in dollars (default 0.01) |
+| `--group-by FIELD` | Subtotal by an input field such as carrier or driver |
 | `--json` | Emit JSON instead of text |
 | `--check` | Exit 1 if any audited load is underpaid or overpaid |
 | `--out` | Write the report to a file |
@@ -122,9 +142,9 @@ python3 fuel_surcharge_doctor.py loads.json --method percent --percent 25
 python3 -m unittest discover -s tests -v
 ```
 
-21 tests, all passing: per-mile math, floor, zero diesel spread,
+The tests cover per-mile math, floor, zero diesel spread,
 percent method, audit flags and tolerance, summary totals, and CLI
-behavior including exit codes, JSON output, and file output.
+behavior including exit codes, grouped reports, JSON output, and file output.
 
 ## License
 
